@@ -1,0 +1,85 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700&display=swap" rel="stylesheet"><link rel="stylesheet" href="style.css"><title>IISAT Student Voice</title></head><body>
+<div class="banner" id="demo" hidden>Demo preview: Gmail login is simulated and answers stay in this browser only.</div>
+<header><h1>IISAT Student Voice</h1><p>Tell us the problem. Help us fix it.</p></header>
+<main>
+  <section class="card" id="start" style="text-align:center">
+    <h2>Sign in to begin</h2>
+    <p class="muted">One response per Google account. The university admin can see your name and email with your answers.</p>
+    <div class="row" style="justify-content:center"><button id="login" disabled>Continue with Google (Gmail)</button></div>
+    <p class="muted" style="margin-top:12px">If sign-in does not open after scanning the QR code, open this page in Chrome or Safari.</p>
+  </section>
+
+  <form class="card" id="form" hidden>
+    <p class="muted" id="who"></p>
+    <div class="grid">
+      <div><label for="name">Full name</label><input id="name" required maxlength="80"></div>
+      <div><label for="roll">Roll number</label><input id="roll" required maxlength="40"></div>
+      <div><label for="dept">Department</label><select id="dept" required></select></div>
+      <div><label for="sem">Semester</label><select id="sem" required></select></div>
+    </div>
+    <label>Which issues do you face? (choose all that apply)</label><div class="chips" id="issues"></div>
+    <label for="detail">Describe your problem</label><textarea id="detail" rows="4" required maxlength="1500"></textarea>
+    <label for="idea">How do you think it can be resolved?</label><textarea id="idea" rows="3" required maxlength="1000"></textarea>
+    <label for="urgency">How urgent is it?</label>
+    <select id="urgency"><option>Low</option><option selected>Medium</option><option>High</option></select>
+    <label for="rating">Overall experience at IISAT</label>
+    <select id="rating" required><option value="">Choose</option><option value="5">5 - Excellent</option><option value="4">4 - Good</option><option value="3">3 - Average</option><option value="2">2 - Poor</option><option value="1">1 - Very poor</option></select>
+    <div class="row"><button id="send">Submit</button></div>
+  </form>
+
+  <section class="card" id="done" hidden></section>
+  <p class="error" id="err" role="alert"></p>
+</main>
+<script type="module">
+import { ISSUES, DEPARTMENTS, SEMESTERS } from "./config.js";
+import * as S from "./store.js";
+const $ = id => document.getElementById(id);
+const el = (tag, text, cls) => { const e = document.createElement(tag); e.textContent = text || ""; if (cls) e.className = cls; return e; };
+const fail = m => $("err").textContent = m;
+let user;
+
+for (const [id, list] of [["dept", DEPARTMENTS], ["sem", SEMESTERS]]) {
+  $(id).add(new Option("Choose", ""));
+  list.forEach(v => $(id).add(new Option(v, v)));
+}
+for (const name of Object.keys(ISSUES)) {
+  const l = el("label"), i = document.createElement("input");
+  i.type = "checkbox"; i.value = name; l.append(i, el("span", name)); $("issues").append(l);
+}
+
+function showResult(r) {
+  $("start").hidden = $("form").hidden = true;
+  const box = $("done"); box.hidden = false; box.textContent = "";
+  box.append(el("h2", "Thank you, your response is recorded"), el("p", "Status: " + r.status));
+  if (r.reply) box.append(el("p", "Reply from admin: " + r.reply, "solution"));
+  box.append(el("label", "Recommended way to resolve your issues"));
+  r.issues.forEach(n => { const d = el("div", "", "solution"); d.append(el("strong", n), el("p", ISSUES[n])); box.append(d); });
+}
+
+try { await S.init(); $("login").disabled = false; } catch { fail("Could not connect. Check your internet and reload."); }
+$("demo").hidden = !S.DEMO;
+
+$("login").onclick = async () => {
+  fail("");
+  try {
+    user = await S.login();
+    const mine = await S.getMine(user.uid);
+    if (mine) return showResult(mine);
+    $("start").hidden = true; $("form").hidden = false;
+    $("who").textContent = "Signed in as " + user.email;
+    $("name").value = user.displayName || "";
+  } catch (e) { fail("Sign-in failed: " + (e.code || e.message)); }
+};
+
+$("form").onsubmit = async ev => {
+  ev.preventDefault(); fail("");
+  const issues = [...document.querySelectorAll("#issues input:checked")].map(i => i.value);
+  if (!issues.length) return fail("Please choose at least one issue.");
+  const v = id => $(id).value.trim();
+  const data = { email: user.email, name: v("name"), roll: v("roll"), dept: v("dept"), sem: v("sem"), issues,
+    detail: v("detail"), idea: v("idea"), urgency: v("urgency"), rating: Number(v("rating")) };
+  $("send").disabled = true;
+  try { await S.submit(user.uid, data); showResult({ ...data, status: "Pending", reply: "" }); }
+  catch (e) { fail("Could not submit: " + (e.code || e.message)); $("send").disabled = false; }
+};
+</script></body></html>

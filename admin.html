@@ -1,0 +1,127 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700&display=swap" rel="stylesheet"><link rel="stylesheet" href="style.css"><title>IISAT Admin Dashboard</title></head><body>
+<div class="banner" id="demo" hidden>Demo preview: shows only answers submitted in this browser.</div>
+<header><h1>IISAT Admin Dashboard</h1><p>Issues, solutions and participation</p></header>
+<main class="wide">
+  <section class="card" id="start" style="text-align:center"><h2>Admins only</h2>
+    <div class="row" style="justify-content:center"><button id="login" disabled>Sign in with Google</button></div></section>
+  <div id="dash" hidden>
+    <div class="stats">
+      <div class="card"><div class="big" id="count">0</div>students filled the form</div>
+      <div class="card"><div class="big" id="pct">-</div>participation<br>
+        <label for="total">Total enrolled students</label><input id="total" type="number" min="1"></div>
+      <div class="card"><div class="big" id="avg">-</div>average rating out of 5</div>
+    </div><br>
+    <section class="card"><h2>Most common issues</h2><div id="bars"></div></section>
+    <section class="card"><h2>Responses and resolutions</h2>
+      <div class="row"><button id="excel">Download Excel</button><button class="ghost" id="refresh">Refresh</button></div>
+      <div class="scroll"><table><thead><tr><th>Student</th><th>Issues</th><th>Problem and student's idea</th><th>Recommended solution</th><th>Status and reply</th></tr></thead><tbody id="rows"></tbody></table></div>
+    </section>
+    <section class="card" style="text-align:center"><h2>QR code for students</h2>
+      <label for="url">Website address</label><input id="url" type="url">
+      <div id="qr"></div>
+      <div class="row" style="justify-content:center"><button id="saveqr">Download QR image</button></div>
+    </section>
+  </div>
+  <p class="error" id="err" role="alert"></p>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js"></script>
+<script type="module">
+import { ISSUES } from "./config.js";
+import * as S from "./store.js";
+const $ = id => document.getElementById(id);
+const el = (tag, text) => { const e = document.createElement(tag); e.textContent = text ?? ""; return e; };
+const fail = m => $("err").textContent = m;
+let rows = [], total = 0;
+
+const counts = () => Object.keys(ISSUES).map(n => [n, rows.filter(r => r.issues.includes(n)).length])
+  .filter(x => x[1]).sort((a, b) => b[1] - a[1]);
+const percent = () => total > 0 ? (rows.length / total * 100).toFixed(1) + "%" : "-";
+const average = () => rows.length ? (rows.reduce((s, r) => s + r.rating, 0) / rows.length).toFixed(1) : "-";
+
+function stats() { $("count").textContent = rows.length; $("pct").textContent = percent(); $("avg").textContent = average(); }
+
+function render() {
+  stats();
+  $("bars").textContent = "";
+  counts().forEach(([n, c]) => {
+    const d = el("div"); d.className = "bar";
+    const track = el("div"), fill = el("i"); fill.style.width = (c / rows.length * 100) + "%"; track.append(fill);
+    d.append(el("span", n), track, el("b", c)); $("bars").append(d);
+  });
+  $("rows").textContent = "";
+  rows.forEach(r => {
+    const tr = el("tr");
+    const who = el("td"); who.append(el("b", r.name), el("div", r.roll), el("div", r.dept + ", sem " + r.sem), el("div", r.email));
+    const iss = el("td", r.issues.join(", ")); iss.append(el("div", "Urgency: " + r.urgency));
+    const prob = el("td"); prob.append(el("div", r.detail), el("em", "Idea: " + r.idea));
+    const sol = el("td"); r.issues.forEach(n => sol.append(el("div", n + ": " + ISSUES[n])));
+    const act = el("td"), sel = el("select"), note = el("textarea");
+    ["Pending", "In progress", "Resolved"].forEach(s => sel.add(new Option(s, s)));
+    sel.value = r.status; note.value = r.reply; note.placeholder = "Reply / action taken"; note.maxLength = 1000;
+    const save = async () => {
+      try { await S.update(r.id, { status: sel.value, reply: note.value }); r.status = sel.value; r.reply = note.value; fail(""); }
+      catch (e) { fail("Not saved: " + (e.code || e.message)); }
+    };
+    sel.onchange = note.onchange = save;
+    act.append(sel, note); tr.append(who, iss, prob, sol, act); $("rows").append(tr);
+  });
+}
+
+async function load() {
+  try { [rows, total] = await Promise.all([S.getAll(), S.getTotal()]); $("total").value = total || ""; render(); fail(""); }
+  catch (e) { fail("Could not load: " + (e.code || e.message)); }
+}
+
+function sheet(wb, name, head, body, widths) {
+  const ws = XLSX.utils.aoa_to_sheet([head, ...body]);
+  ws["!cols"] = widths.map(w => ({ wch: w }));
+  ws["!autofilter"] = { ref: ws["!ref"] };
+  XLSX.utils.book_append_sheet(wb, ws, name);
+}
+$("excel").onclick = () => {
+  if (!window.XLSX) return fail("Excel library did not load. Check your internet and reload.");
+  const wb = XLSX.utils.book_new();
+  sheet(wb, "Issues and Solutions",
+    ["Issue", "Student", "Roll No", "Department", "Problem", "Student's suggestion", "Recommended solution", "Urgency", "Status", "Admin reply"],
+    rows.flatMap(r => r.issues.map(n => [n, r.name, r.roll, r.dept, r.detail, r.idea, ISSUES[n], r.urgency, r.status, r.reply])),
+    [24, 20, 14, 22, 50, 40, 70, 10, 12, 40]);
+  sheet(wb, "All Responses",
+    ["Date", "Name", "Gmail", "Roll No", "Department", "Semester", "Issues", "Problem", "Suggestion", "Urgency", "Rating"],
+    rows.map(r => [r.date.slice(0, 10), r.name, r.email, r.roll, r.dept, r.sem, r.issues.join(", "), r.detail, r.idea, r.urgency, r.rating]),
+    [12, 20, 28, 14, 22, 10, 36, 50, 40, 10, 8]);
+  sheet(wb, "Summary", ["Measure", "Value"],
+    [["Students who filled the form", rows.length], ["Total enrolled", total || "Not set"], ["Participation", percent()], ["Average rating", average()], [], ["Issue", "Students reporting"], ...counts()],
+    [30, 20]);
+  XLSX.writeFile(wb, "IISAT_Student_Issues.xlsx");
+};
+
+function drawQR() {
+  $("qr").textContent = "";
+  if (!window.QRCode) return $("qr").append("QR library did not load. Check your internet and reload.");
+  if ($("url").value) new QRCode($("qr"), { text: $("url").value, width: 240, height: 240, correctLevel: QRCode.CorrectLevel.M });
+}
+$("saveqr").onclick = () => {
+  const c = $("qr").querySelector("canvas"); if (!c) return;
+  const out = document.createElement("canvas"); out.width = out.height = c.width + 48;
+  const x = out.getContext("2d"); x.fillStyle = "#fff"; x.fillRect(0, 0, out.width, out.height); x.drawImage(c, 24, 24);
+  const a = document.createElement("a"); a.href = out.toDataURL("image/png"); a.download = "IISAT_QR.png"; a.click();
+};
+$("url").value = new URL("index.html", location.href).href;
+$("url").oninput = drawQR;
+$("refresh").onclick = load;
+$("total").onchange = async () => {
+  total = Math.max(0, Math.floor(Number($("total").value) || 0)); stats();
+  try { await S.setTotal(total); } catch (e) { fail("Not saved: " + (e.code || e.message)); }
+};
+
+try { await S.init(); $("login").disabled = false; } catch { fail("Could not connect. Check your internet and reload."); }
+$("demo").hidden = !S.DEMO;
+$("login").onclick = async () => {
+  try {
+    const u = await S.login();
+    if (!S.isAdmin(u)) { await S.logout(); return fail(u.email + " is not an admin account."); }
+    $("start").hidden = true; $("dash").hidden = false; drawQR(); await load();
+  } catch (e) { fail("Sign-in failed: " + (e.code || e.message)); }
+};
+</script></body></html>

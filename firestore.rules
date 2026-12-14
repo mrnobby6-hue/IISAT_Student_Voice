@@ -1,0 +1,22 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null && request.auth.token.email_verified == true; }
+    // Put the same admin Gmail(s) as in config.js, in lowercase
+    function isAdmin() { return signedIn() && request.auth.token.email in ['your-admin@gmail.com']; }
+
+    match /responses/{uid} {
+      allow read: if isAdmin() || (signedIn() && request.auth.uid == uid);
+      allow create: if signedIn() && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['email','name','roll','dept','sem','issues','detail','idea','urgency','rating','status','reply','date'])
+        && request.resource.data.email == request.auth.token.email
+        && request.resource.data.status == 'Pending'
+        && request.resource.data.reply == ''
+        && request.resource.data.issues is list && request.resource.data.issues.size() <= 13
+        && request.resource.data.rating is int && request.resource.data.rating >= 1 && request.resource.data.rating <= 5
+        && request.resource.data.detail.size() <= 1500 && request.resource.data.idea.size() <= 1000;
+      allow update, delete: if isAdmin();
+    }
+    match /settings/{doc} { allow read, write: if isAdmin(); }
+  }
+}
